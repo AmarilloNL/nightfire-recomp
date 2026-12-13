@@ -44,7 +44,7 @@ Newest first. Each entry: date, what changed, what was learned, what's next.
   matches puts Bond there (moved, not revived). Tested: "level 0700000C" in Chain Reaction.
 - HP meter (left) gone after a respawn: actor +0x770 is the HUD (0x16 elements of 0x20: shown +0x24, value +0x22,
   set by 0xB1A60), not animations. The single player dead update 0xAC690 hides them all (0xB1A30); multiplayer never
-  does. Each element is now kept in 0xAC390 before the death and put back at the respawn (to test). 0xCA620 is the
+  does. Each element is now kept in 0xAC390 before the death and put back at the respawn: the HP meter is back (tested). 0xCA620 is the
   music director (event -> cue 0x182B6C, 0xC8B40 / 0xE0A70 stream), not a level script. The memory diff used to look
   for it is gone again.
 
