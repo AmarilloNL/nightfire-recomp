@@ -47,6 +47,9 @@ Newest first. Each entry: date, what changed, what was learned, what's next.
   does. Each element is now kept in 0xAC390 before the death and put back at the respawn: the HP meter is back (tested). 0xCA620 is the
   music director (event -> cue 0x182B6C, 0xC8B40 / 0xE0A70 stream), not a level script. The memory diff used to look
   for it is gone again.
+ - Smoke OK on the CachyOS PC (clang 23) from the .iso: menu 24 draws a frame, relaunched into driving, 400 a frame,
+   no traps. That clang/glibc needs `#include <unistd.h>` in sdk/runtime/kernel/memory.cpp (ftruncate); added there
+   only for the run, an SDK fix of its own still to do. PR #1, fast-forwarded into main.
 
 ### 2026-11-15 - Stick sensitivity past the game's dead zone (Harry: 30% did not move)
 
