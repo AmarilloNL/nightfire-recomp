@@ -8,8 +8,9 @@
 // flag is taken back as it is set and that respawn's player branch is done at the saved spot, without its spawn point
 // pick and without its multiplayer loadout (0x9D5B0, whose 0xB6D30 empties the inventory): single player death
 // (0xAC390) leaves the inventory alone, it only holsters the weapon (0xB9B90: obj [+0xB8]+0x54 keeps the one held).
-// Death also raises the script event 6 (0xCBCE0(6, 1): 0x29A180[6]), whose death sequence hides the HUD and fades the
-// sound: taken back as it is raised (0xAC390 below). 0x1DF196 is put back at the respawn.
+// Death also raises the event 6 (0xCBCE0(6, 1): 0x29A180[6]), which the music director 0xCA620 turns into the death
+// cue (the sound gone): taken back as it is raised (0xAC390 below). 0x1DF196 is put back at the respawn. The dead
+// update hides every HUD element (0xB1A30): the HUD as it was at the death is put back.
 //
 // The actor (obj +0xBC): health +0x824 (set through 0xAC050, which updates the HUD), armour +0x840 (+0x844 beside it,
 // cleared with it by 0x9F0B0), per ammo type a u16 from +0x114 (0x21 of them, 0xB6D30), per weapon from +0x15C a u16
@@ -28,7 +29,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <vector>
 
 #include "app/app.h"
 #include "common/nightfire.h"
@@ -48,11 +48,11 @@ constexpr uint32_t kActor = 0xBC, kModel = 0xB8, kPos = 0x24, kPos2 = 0x30, kPos
                    kState = 0xD0, kMove = 0xD2, kType = 0xDB, kFlags = 0xCC, kDeathFrame = 0xC8, kLinks = 0xAC;
 // the actor's
 constexpr uint32_t kHealth = 0x824, kHealthShown = 0x848, kArmour = 0x840, kArmour2 = 0x844, kPitch = 0x838,
-                   kAnims = 0x770, kPlayerIndex = 0x8DE, kFrozen = 0x8DB;
+                   kHud = 0x770, kPlayerIndex = 0x8DE, kFrozen = 0x8DB;
 constexpr uint32_t kAmmo = 0x114, kAmmoTypes = 0x21, kWeapons = 0x15C, kWeaponCount = 0x72, kWeaponSize = 0xC;
 constexpr uint8_t kPlayer = 3, kNoWeapon = 0x47;
 // the game's functions (cdecl)
-constexpr uint32_t kSetAnim = 0xB1A60, kSetPosture = 0xABEF0, kSetHealth = 0xAC050, kSetCamera = 0x240C0,
+constexpr uint32_t kSetHud = 0xB1A60, kSetPosture = 0xABEF0, kSetHealth = 0xAC050, kSetCamera = 0x240C0,
                    kSetState = 0xA9700, kSetMove = 0xA9720, kUpdateMatrix = 0x2CF10, kPlace = 0xAC7E0,
                    kRelink = 0x18690, kRelinkList = 0x294D0;
 
@@ -83,54 +83,12 @@ struct Kept {
     Spot spot;
 };
 constexpr uint32_t kKeptMagic = 0x31534F50;  // "POS1"
-// shortcut: temporary diagnostic for the HUD gone after a respawn: memory at the last two saves against 3 s after it;
-// remove once the HUD's switch is found
-struct Snap {
-    std::vector<uint8_t> part[5];
-};
-constexpr uint32_t kDataStart = 0x163100, kDataEnd = 0x300CC8;
-const char* const kPartName[5] = {"obj", "actor", "model", "camera", "data"};
-Snap g_snap_prev, g_snap_cur;
-uint32_t g_diff_at = 0, g_diff_obj = 0;
-void Grab(std::vector<uint8_t>& v, uint32_t va, uint32_t n) {
-    v.assign(va ? &kernel::G<uint8_t>(va) : nullptr, va ? &kernel::G<uint8_t>(va) + n : nullptr);
-}
-uint32_t PartBase(int i, uint32_t obj) {
-    uint32_t actor = R32(obj + 0xBC);
-    switch (i) {
-        case 4: return kDataStart;
-        case 0: return obj;
-        case 1: return actor;
-        case 2: return R32(obj + 0xB8);
-        default: return R32(0x1F661C + 4 * uint32_t(kernel::G<int8_t>(actor + 0x8DE)));
-    }
-}
-const uint32_t kPartSize[5] = {0x200, 0x900, 0x100, 0x400, kDataEnd - kDataStart};
-Snap Take(uint32_t obj) {
-    Snap s;
-    for (int i = 0; i < 5; i++) Grab(s.part[i], PartBase(i, obj), kPartSize[i]);
-    return s;
-}
-void Diff(uint32_t obj) {
-    Snap now = Take(obj);
-    int lines = 0;
-    for (int p = 0; p < 5 && lines < 600; p++) {
-        const auto &a = g_snap_prev.part[p], &b = g_snap_cur.part[p], &c = now.part[p];
-        if (a.size() != c.size() || b.size() != c.size()) continue;
-        for (size_t i = 0; i < c.size() && lines < 600;) {
-            // in .data only flag-like bytes (0 or 1 on one side): the rest there is positions and timers
-            if (!(a[i] == b[i] && c[i] != b[i]) || (p == 4 && b[i] > 1 && c[i] > 1)) { i++; continue; }
-            size_t j = i;
-            while (j < c.size() && j - i < 8 && a[j] == b[j] && c[j] != b[j]) j++;
-            char was[40] = {}, is[40] = {};
-            for (size_t k = i; k < j; k++) std::snprintf(was + 3 * (k - i), 4, "%02X ", b[k]), std::snprintf(is + 3 * (k - i), 4, "%02X ", c[k]);
-            LOGR("respawn diff: %s+%04X (%08X): %s-> %s", kPartName[p], unsigned(p == 4 ? 0 : i), unsigned(PartBase(p, obj) + i), was, is);
-            lines++;
-            i = j;
-        }
-    }
-    LOGR("respawn diff: %d runs", lines);
-}
+// the HUD (actor +0x770): 0x16 elements of 0x20, each shown at +0x24 with its value at +0x22 (0xB1A60 sets both, the
+// health and armour meter on the left among them); the single player dead update hides them all (0xB1A30)
+constexpr uint32_t kHudElements = 0x16, kHudSize = 0x20;
+uint8_t g_hud_shown[kHudElements];
+uint16_t g_hud_value[kHudElements];
+bool g_hud_kept = false;
 
 bool g_restore = true;  // until the first level of this run is set up and Bond stands in it
 float g_last_health = 0, g_last_armour = 0;
@@ -149,8 +107,6 @@ void Save(uint32_t obj, uint32_t actor, uint32_t now) {
     for (uint32_t i = 0; i < kWeaponCount; i++) s.loaded[i] = kernel::G<uint16_t>(actor + kWeapons + kWeaponSize * i);
     g_next = (g_next + 1) % kSpots;
     if (g_count < kSpots) g_count++;
-    g_snap_prev = std::move(g_snap_cur);
-    g_snap_cur = Take(obj);
     Kept k{kKeptMagic, R32(kLevel), s};
     if (FILE* f = std::fopen((app::ExeDir() / "position.dat").string().c_str(), "wb")) {
         std::fwrite(&k, sizeof k, 1, f);
@@ -185,7 +141,11 @@ bool SinglePlayer(uint32_t obj) {
 void Respawn(X86Context& ctx, uint32_t obj, const Spot& s, bool revive = true) {
     uint32_t actor = R32(obj + kActor), model = R32(obj + kModel);
     if (revive) {
-        kernel::CallGuest(ctx, kSetAnim, {R32(actor + kAnims), 0xC, 0, 0});
+        kernel::CallGuest(ctx, kSetHud, {R32(actor + kHud), 0xC, 0, 0});
+        if (uint32_t hud = R32(actor + kHud); hud && g_hud_kept)  // the HUD as it was when he went down
+            for (uint32_t i = 0; i < kHudElements; i++)
+                kernel::CallGuest(ctx, kSetHud, {hud, i, g_hud_shown[i], g_hud_value[i]});
+        g_hud_kept = false;
         kernel::CallGuest(ctx, kSetPosture, {actor, 0});
     }
     W32(actor + kArmour, F(s.armour));
@@ -250,10 +210,6 @@ X86_FUNC(sub_000AD520) {
     bool safe = kernel::G<uint16_t>(obj + kState) == 1 && (move == 0 || move == 4) && health > 0 &&
                 !kernel::G<uint8_t>(actor + kFrozen) && nf::PlayerFree() && !nf::MenuUp() &&
                 now - g_hurt_frame >= 3 * second;
-    if (g_diff_at && now >= g_diff_at) {
-        g_diff_at = 0;
-        Diff(g_diff_obj);
-    }
     if (safe && g_restore) {
         g_restore = false;  // the first level of this run only: a later level or mission restart starts as the game does
         Kept k;
@@ -280,13 +236,21 @@ X86_FUNC(sub_000ACAB0) {
     __imp__sub_000ACAB0(ctx, base);
 }
 
-// the death (cdecl: the object, its type): it raises the script event 6, which the level script's director 0xCA620
-// turns into the death sequence (the HUD off, the sound faded) during the death animation, before 0xAC690 below.
+// the death (cdecl: the object, its type): it raises the event 6, which the music director 0xCA620 turns into the
+// death cue during the death animation, before 0xAC690 below. The HUD's elements are kept here, before any is hidden.
 // When Bond will respawn (a spot is kept: Pick finds one) the event is taken back at once, so the script never sees it.
 X86_EXTERN_FUNC(__imp__sub_000AC390);
 X86_FUNC(sub_000AC390) {
     uint32_t obj = kernel::R32(ctx.esp + 4);
     bool raised = R32(kScriptEvents + 4 * kDeathEvent);
+    uint32_t actor = obj ? R32(obj + kActor) : 0, hud = actor ? R32(actor + kHud) : 0;
+    bool alive = obj && kernel::G<uint16_t>(obj + kState) < 2;
+    if (alive && hud && nf::respawn && SinglePlayer(obj)) {
+        for (uint32_t i = 0; i < kHudElements; i++)
+            g_hud_shown[i] = kernel::G<uint8_t>(hud + kHudSize * i + 0x24),
+            g_hud_value[i] = kernel::G<uint16_t>(hud + kHudSize * i + 0x22);
+        g_hud_kept = true;
+    }
     __imp__sub_000AC390(ctx, base);
     if (!raised && R32(kScriptEvents + 4 * kDeathEvent) && g_count && nf::respawn && SinglePlayer(obj))
         W32(kScriptEvents + 4 * kDeathEvent, 0);
@@ -308,7 +272,6 @@ X86_FUNC(sub_000AC690) {
     Respawn(ctx, obj, *s);
     ctx.eax = eax;
     g_hurt_frame = R32(kFrame);  // the spots after this one are saved anew from here
-    g_diff_at = R32(kFrame) + 3 * R32(kFramesPerSecond), g_diff_obj = obj;
     LOGR("nightfire: respawn: Bond is back at a spot from %.1f s before he died (health %.0f, armour %.0f)",
          float(R32(obj + kDeathFrame) - s->frame) / float(R32(kFramesPerSecond) ? R32(kFramesPerSecond) : 1),
          s->health, s->armour);
