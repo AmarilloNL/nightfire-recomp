@@ -30,6 +30,30 @@ Newest first. Each entry: date, what changed, what was learned, what's next.
 
 ## Log
 
+### 2026-12-13 - Respawn on death (PC Settings), position kept across restarts; HUD gone after a respawn (open)
+
+- `respawn` (PC Settings, off by default, src/game/respawn.cpp): on foot, single player, a death puts Bond back at a
+  spot saved a few seconds earlier (health, armour, ammo of then) instead of failing the mission. Tested in Chain
+  Reaction from a real save: Bond comes back where expected.
+- Sound gone after a respawn: the death (0xAC390) raises the script event 6 (0x29A180[6]); the level script's director
+  0xCA620 turns it into the death sequence (0x182738 the script to run, 0x2997D8 / 0x299340) during the death
+  animation, before the dead update 0xAC690 respawns. Now the event is taken back as 0xAC390 raises it when a spot is
+  kept: the sound stays (tested).
+- Position kept: each spot also goes to position.dat beside the exe with the level being played (0x1F658C, compared
+  with 0x070000xx ids in the code; 0x1F65C8 is the level just finished, 0 while playing). The first level of a run that
+  matches puts Bond there (moved, not revived). Tested: "level 0700000C" in Chain Reaction.
+- **Open: the HUD (health bar, ammo) stays off after a respawn.** Its sprite list (0x29DCxx, 0x30 a sprite, +0x0D 1 ->
+  0) is empty, so whatever fills it stopped. Ruled out: 0x1DF196 (never read), actor +0x8EA (only cleared), actor
+  +0x8F2 (crosshair on a target, 0xB4330), obj +0xCC 0x10008000 (collision queue 0x2D2A0 / 0x21110), camera +0x64
+  callback (unchanged), 0xB1A30 / 0xB6190 / 0x17820 / 0xA96A0 (animation channels and attachments).
+- A temporary diagnostic in respawn.cpp (marked shortcut) logs memory that was the same at the last two spot saves and
+  differs 3 s after a respawn (obj, actor, model, camera, then .data flag-like bytes). Leads left: the script tables
+  near 0x298E80 (three bytes 0xC apart 04/05/02 -> 0, used by 0xC8B40 / 0xC9030 beside the director: the script may
+  still hide the HUD by another path than event 6), 0x1F6454 (0x67EA0), the HUD module 0xB4xxx (0xB4EC0 builds only for
+  the object in 0x1F6654[view] with +0xD0 1, type not 0x12, actor +0x8DA set).
+- Next: find the HUD's own on/off (what writes 0x29DCxx through its pointer, or 0xC8B40 / 0xC9030's tables), then
+  drop the diagnostic.
+
 ### 2026-11-15 - Stick sensitivity past the game's dead zone (Harry: 30% did not move)
 
 - Harry (Windows, 0f565b4): the stick dead zone works; the sensitivity is not linear, 30% does not move at all.
